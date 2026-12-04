@@ -1,10 +1,26 @@
-<!-- LOVABLE:BEGIN -->
-> [!IMPORTANT]
-> This project is connected to [Lovable](https://lovable.dev). Avoid rewriting
-> published git history — force pushing, or rebasing/amending/squashing commits
-> that are already pushed — as it rewrites history on Lovable's side and the
-> user will likely lose their project history.
->
-> Commits you push to the connected branch sync back to Lovable and show up in
-> the editor, so keep the branch in a working state.
-<!-- LOVABLE:END -->
+# SVB Inventory — project rules
+
+Internal inventory tracker for Saaki Vriksh Beverages.
+
+## Stack
+- React 19 + TanStack Start / Router + TypeScript
+- Vite 8 + Tailwind 4
+- Supabase (Auth, Postgres, Realtime)
+- Bun for package management
+
+## Commands
+- `bun install`
+- `bun run dev`
+- `bun run build`
+- `bun run lint`
+
+## Structure
+- `src/routes/` — file-based routes
+- `src/components/` — shared UI
+- `src/lib/` — data stores and utilities
+- `src/integrations/supabase/` — Supabase client/types
+- `supabase/migrations/` — database schema
+
+## Notes
+- All business data lives in Supabase; no local persistence except the selected warehouse id.
+- Keep environment variables in `.env` (never committed).

@@ -1,0 +1,15 @@
+{
+  "name": "Saaki Vriksh Beverages",
+  "short_name": "Saaki Vriksh",
+  "description": "Inventory & stock tracking for Saaki Vriksh Beverages",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b3d2e",
+  "theme_color": "#0b3d2e",
+  "icons": [
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
