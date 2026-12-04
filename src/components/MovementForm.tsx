@@ -441,15 +441,22 @@ export function OutgoingHistorySummary() {
   }, [movements]);
 
   function initEditItems(order: OutgoingOrder) {
+    const catalogByName = new Map(products.map((p) => [p.name, p]));
     setEditItems(
-      order.movements.map((m) => ({
-        key: m.productId ?? `legacy-${m.product}`,
-        product: m.product,
-        productId: m.productId,
-        unit: m.unit,
-        quantity: Number(m.quantity) || 0,
-        movementId: m.id,
-      })),
+      order.movements.map((m) => {
+        // Older movements may have no product_id. Map them back to the
+        // catalog product by name so the add/remove steppers target the same
+        // line instead of creating a duplicate.
+        const catalog = m.productId ? undefined : catalogByName.get(m.product);
+        return {
+          key: m.productId ?? catalog?.id ?? `legacy-${m.product}`,
+          product: catalog?.name ?? m.product,
+          productId: m.productId ?? catalog?.id,
+          unit: catalog?.unit ?? m.unit,
+          quantity: Number(m.quantity) || 0,
+          movementId: m.id,
+        };
+      }),
     );
   }
 
@@ -657,7 +664,7 @@ export function OutgoingHistorySummary() {
                   <p className="text-xs font-semibold text-muted-foreground">
                     Products — use + / − to add or remove
                   </p>
-                  <div className="grid gap-2 sm:grid-cols-2">
+                  <div className="grid max-h-72 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
                     {products.map((product) => {
                       const item = editItems.find((entry) => entry.key === product.id);
                       const qty = item?.quantity ?? 0;
