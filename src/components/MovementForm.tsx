@@ -400,14 +400,24 @@ type OutgoingOrder = {
   total: number;
 };
 
+type EditItem = {
+  key: string;
+  product: string;
+  productId?: string;
+  unit: string;
+  quantity: number;
+  movementId?: string;
+};
+
 export function OutgoingHistorySummary() {
   const movements = useMovements();
+  const products = useProducts();
   const [selected, setSelected] = useState<OutgoingOrder | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [editingOrder, setEditingOrder] = useState(false);
   const [editCustomer, setEditCustomer] = useState("");
   const [editNote, setEditNote] = useState("");
-  const [editQuantities, setEditQuantities] = useState<Record<string, string>>({});
+  const [editItems, setEditItems] = useState<EditItem[]>([]);
   const [saving, setSaving] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -430,6 +440,43 @@ export function OutgoingHistorySummary() {
     );
   }, [movements]);
 
+  function initEditItems(order: OutgoingOrder) {
+    setEditItems(
+      order.movements.map((m) => ({
+        key: m.productId ?? `legacy-${m.product}`,
+        product: m.product,
+        productId: m.productId,
+        unit: m.unit,
+        quantity: Number(m.quantity) || 0,
+        movementId: m.id,
+      })),
+    );
+  }
+
+  function setEditQuantity(product: { id: string; name: string; unit: string }, quantity: number) {
+    const qty = Math.max(0, Math.floor(quantity));
+    setEditItems((prev) => {
+      const key = product.id;
+      const without = prev.filter((item) => item.key !== key);
+      if (qty <= 0) return without;
+      return [
+        ...without,
+        {
+          key,
+          product: product.name,
+          productId: product.id,
+          unit: product.unit,
+          quantity: qty,
+          movementId: prev.find((item) => item.key === key)?.movementId,
+        },
+      ];
+    });
+  }
+
+  function removeEditItem(key: string) {
+    setEditItems((prev) => prev.filter((item) => item.key !== key));
+  }
+
   async function removeMovement(id: string) {
     if (!confirm("Delete this entry?")) return;
     setDeletingId(id);
@@ -446,17 +493,41 @@ export function OutgoingHistorySummary() {
   async function saveOrder() {
     if (!selected) return;
     const customer = editCustomer.trim() || "Unknown customer";
+    if (editItems.length === 0) {
+      setActionError("Add at least one product");
+      return;
+    }
     setSaving(true);
     setActionError(null);
     try {
+      const keptIds = new Set(
+        editItems.map((item) => item.movementId).filter((id): id is string => !!id),
+      );
       for (const m of selected.movements) {
-        const qty = Number(editQuantities[m.id]);
-        if (!qty || qty <= 0) throw new Error("Enter a valid quantity for every product");
-        await updateMovement(m.id, {
-          quantity: qty,
-          party: customer,
-          note: editNote.trim() || undefined,
-        });
+        if (!keptIds.has(m.id)) await deleteMovement(m.id);
+      }
+      for (const item of editItems) {
+        if (item.quantity <= 0) throw new Error("Enter a valid quantity for every product");
+        if (item.movementId) {
+          await updateMovement(item.movementId, {
+            product: item.product,
+            productId: item.productId,
+            quantity: item.quantity,
+            unit: item.unit,
+            party: customer,
+            note: editNote.trim() || undefined,
+          });
+        } else {
+          await addMovement({
+            type: "out",
+            product: item.product,
+            productId: item.productId,
+            quantity: item.quantity,
+            unit: item.unit,
+            party: customer,
+            note: editNote.trim() || undefined,
+          });
+        }
       }
       setEditingOrder(false);
       setSelected(null);
@@ -503,9 +574,7 @@ export function OutgoingHistorySummary() {
                     setSelected(order);
                     setEditCustomer(order.customer);
                     setEditNote(order.note);
-                    setEditQuantities(
-                      Object.fromEntries(order.movements.map((m) => [m.id, String(m.quantity)])),
-                    );
+                    initEditItems(order);
                     setEditingOrder(false);
                     setActionError(null);
                   }}
@@ -583,15 +652,78 @@ export function OutgoingHistorySummary() {
                   </label>
                 </div>
               )}
+              {editingOrder && (
+                <div className="space-y-3">
+                  <p className="text-xs font-semibold text-muted-foreground">
+                    Products — use + / − to add or remove
+                  </p>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {products.map((product) => {
+                      const item = editItems.find((entry) => entry.key === product.id);
+                      const qty = item?.quantity ?? 0;
+                      return (
+                        <div
+                          key={product.id}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-primary/10 bg-primary/5 px-3 py-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-medium">{product.name}</p>
+                            <p className="text-[11px] text-muted-foreground">{product.unit}</p>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditQuantity(product, qty - 1)}
+                              disabled={qty <= 0}
+                              className="h-7 w-7 rounded-md border border-border text-sm disabled:opacity-40"
+                            >
+                              −
+                            </button>
+                            <span className="w-6 text-center text-sm font-medium">{qty}</span>
+                            <button
+                              type="button"
+                              onClick={() => setEditQuantity(product, qty + 1)}
+                              className="h-7 w-7 rounded-md border border-border text-sm"
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {editItems.length > 0 && (
+                    <div className="rounded-lg border border-primary/15 bg-primary/5 p-3">
+                      <p className="mb-2 text-xs font-semibold text-muted-foreground">
+                        Selected in this order
+                      </p>
+                      <ul className="space-y-1 text-sm">
+                        {editItems.map((item) => (
+                          <li key={item.key} className="flex justify-between gap-2">
+                            <span className="truncate">
+                              {item.product} · {item.quantity} {item.unit}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => removeEditItem(item.key)}
+                              className="text-xs text-destructive hover:underline"
+                            >
+                              Remove
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() => {
+                    if (!editingOrder && selected) initEditItems(selected);
                     setEditCustomer(selected.customer);
                     setEditNote(selected.note);
-                    setEditQuantities(
-                      Object.fromEntries(selected.movements.map((m) => [m.id, String(m.quantity)])),
-                    );
                     setEditingOrder((value) => !value);
                     setActionError(null);
                   }}
@@ -630,38 +762,44 @@ export function OutgoingHistorySummary() {
                   </tr>
                 </thead>
                 <tbody>
-                  {selected.movements.map((m) => (
-                    <tr key={m.id} className="border-t border-border">
-                      <td className="py-1.5">{m.product}</td>
-                      <td className="py-1.5 text-right font-medium">
-                        {editingOrder ? (
-                          <input
-                            type="number"
-                            min="1"
-                            value={editQuantities[m.id] ?? String(m.quantity)}
-                            onChange={(e) =>
-                              setEditQuantities((prev) => ({ ...prev, [m.id]: e.target.value }))
-                            }
-                            className="input h-8 w-20 text-right"
-                          />
-                        ) : (
-                          m.quantity
-                        )}
-                      </td>
-                      <td className="py-1.5 text-muted-foreground">{m.unit}</td>
-                      <td className="py-1.5 text-xs text-muted-foreground">{m.user ?? "—"}</td>
-                      <td className="py-1.5 text-right">
-                        <button
-                          type="button"
-                          disabled={deletingId === m.id}
-                          onClick={() => void removeMovement(m.id)}
-                          className="text-xs text-destructive hover:underline disabled:opacity-50"
-                        >
-                          Delete
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                  {editingOrder
+                    ? editItems.map((item) => (
+                        <tr key={item.key} className="border-t border-border">
+                          <td className="py-1.5">{item.product}</td>
+                          <td className="py-1.5 text-right font-medium">{item.quantity}</td>
+                          <td className="py-1.5 text-muted-foreground">{item.unit}</td>
+                          <td className="py-1.5 text-xs text-muted-foreground">
+                            {item.movementId ? "Existing" : "New"}
+                          </td>
+                          <td className="py-1.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => removeEditItem(item.key)}
+                              className="text-xs text-destructive hover:underline"
+                            >
+                              Remove
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    : selected.movements.map((m) => (
+                        <tr key={m.id} className="border-t border-border">
+                          <td className="py-1.5">{m.product}</td>
+                          <td className="py-1.5 text-right font-medium">{m.quantity}</td>
+                          <td className="py-1.5 text-muted-foreground">{m.unit}</td>
+                          <td className="py-1.5 text-xs text-muted-foreground">{m.user ?? "—"}</td>
+                          <td className="py-1.5 text-right">
+                            <button
+                              type="button"
+                              disabled={deletingId === m.id}
+                              onClick={() => void removeMovement(m.id)}
+                              className="text-xs text-destructive hover:underline disabled:opacity-50"
+                            >
+                              Delete
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
                 </tbody>
               </table>
             </div>
