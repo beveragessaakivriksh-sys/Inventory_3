@@ -1,5 +1,14 @@
 import { Link, useRouterState } from "@tanstack/react-router";
-import { LayoutDashboard, PackagePlus, Send, Boxes, LogOut, ListOrdered, Tags } from "lucide-react";
+import {
+  LayoutDashboard,
+  PackagePlus,
+  Send,
+  Boxes,
+  LogOut,
+  ListOrdered,
+  Tags,
+  Users,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { signOut, useSession } from "@/lib/auth-store";
 import { useSelectedWarehouseId, useWarehouses } from "@/lib/warehouse-store";
@@ -12,9 +21,9 @@ const tabs = [
   { to: "/outgoing", label: "Out", icon: Send },
   { to: "/inventory", label: "Stock", icon: Boxes },
   { to: "/products", label: "Items", icon: Tags },
+  { to: "/customers", label: "Customers", icon: Users },
   { to: "/transactions", label: "History", icon: ListOrdered },
 ] as const;
-
 
 export function AppLayout({ children }: { children: ReactNode }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
@@ -32,7 +41,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
           <div className="flex-1 min-w-0">
             <h1 className="font-semibold text-sm leading-tight truncate">Saaki Vriksh Beverages</h1>
             <p className="text-[11px] opacity-75 leading-tight truncate">
-              {location}{email ? ` · ${email}` : ""}
+              {location}
+              {email ? ` · ${email}` : ""}
             </p>
           </div>
           <button
@@ -50,7 +60,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
       <main className="max-w-3xl mx-auto px-4 py-5">{children}</main>
 
       <nav className="fixed bottom-0 inset-x-0 bg-card border-t border-border safe-area-pb">
-        <div className="max-w-3xl mx-auto grid grid-cols-6">
+        <div className="max-w-3xl mx-auto grid grid-cols-7">
           {tabs.map((t) => {
             const active = pathname === t.to;
             const Icon = t.icon;

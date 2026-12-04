@@ -1,79 +1,76 @@
 import { useMemo, useState } from "react";
-import { addMovement, deleteMovement, updateMovement, headingFor, useMovements, type StockMovement } from "@/lib/inventory-store";
-import { addProduct, headingsOf, subheadingsOf, useProducts, type Product } from "@/lib/products-store";
+import {
+  addMovement,
+  computeInventory,
+  deleteMovement,
+  updateMovement,
+  useMovements,
+  type StockMovement,
+} from "@/lib/inventory-store";
+import { headingsOf, useProducts } from "@/lib/products-store";
+import { useCustomers } from "@/lib/customers-store";
+
+type Selection = { productId: string; name: string; unit: string; quantity: number };
 
 export function MovementForm({ type }: { type: "in" | "out" }) {
-  const movements = useMovements();
   const products = useProducts();
-  const headings = headingsOf(products);
-
-  const [heading, setHeading] = useState("");
-  const [productId, setProductId] = useState("");
-  const [creating, setCreating] = useState(false);
-  const [newName, setNewName] = useState("");
-  const [newHeading, setNewHeading] = useState("");
-  const [newSubheading, setNewSubheading] = useState("");
-  const [newUnit, setNewUnit] = useState("cases");
-
-  const [quantity, setQuantity] = useState("");
-  const [party, setParty] = useState("");
+  const movements = useMovements();
+  const customers = useCustomers();
+  const [selections, setSelections] = useState<Record<string, number>>({});
+  const [partyId, setPartyId] = useState("");
   const [note, setNote] = useState("");
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const visibleProducts = heading ? products.filter((p) => p.heading === heading) : products;
-  const selected = products.find((p) => p.id === productId);
-
-  const knownParties = useMemo(
-    () => Array.from(new Set(movements.filter((m) => m.type === type).map((m) => m.party))).sort(),
-    [movements, type],
+  const headings = useMemo(() => headingsOf(products), [products]);
+  const stockByProduct = new Map(
+    computeInventory(movements, products).map((row) => [row.productId ?? row.product, row.stock]),
   );
+  const selectedItems: Selection[] = products
+    .filter((p) => (selections[p.id] ?? 0) > 0)
+    .map((p) => ({
+      productId: p.id,
+      name: p.name,
+      unit: p.unit,
+      quantity: selections[p.id],
+    }));
+  const totalQuantity = selectedItems.reduce((sum, item) => sum + item.quantity, 0);
+
+  function quantityOf(productId: string) {
+    return selections[productId] ?? 0;
+  }
+
+  function setQuantity(productId: string, quantity: number) {
+    const qty = Math.max(0, Math.floor(quantity));
+    setSelections((prev) => ({ ...prev, [productId]: qty }));
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    const qty = Number(quantity);
-    if (!qty || qty <= 0) return;
+    if (selectedItems.length === 0) return;
+    if (type === "out" && !partyId) {
+      setError("Select a customer");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      let product = selected;
-      if (creating) {
-        if (!newName.trim()) {
-          setError("Enter a product name");
-          setBusy(false);
-          return;
-        }
-        product = await addProduct({
-          name: newName.trim(),
-          heading: newHeading.trim() || "Uncategorized",
-          subheading: newSubheading.trim() || undefined,
-          unit: newUnit.trim() || "cases",
+      const party = customers.find((c) => c.id === partyId)?.name ?? "";
+      for (const item of selectedItems) {
+        await addMovement({
+          type,
+          product: item.name,
+          productId: item.productId,
+          quantity: item.quantity,
+          unit: item.unit,
+          party: type === "in" ? note.trim() || "Supplier" : party,
+          note: note.trim() || undefined,
         });
       }
-      if (!product) {
-        setError("Select a product");
-        setBusy(false);
-        return;
-      }
-
-      await addMovement({
-        type,
-        product: product.name,
-        productId: product.id,
-        quantity: qty,
-        unit: product.unit,
-        party: party.trim(),
-        note: note.trim() || undefined,
-      });
-      setQuantity("");
-      setParty("");
+      setSelections({});
+      setPartyId("");
       setNote("");
-      setCreating(false);
-      setNewName("");
-      setNewHeading("");
-      setNewSubheading("");
-      setProductId(product.id);
       setSaved(true);
       setTimeout(() => setSaved(false), 1500);
     } catch (err) {
@@ -83,181 +80,155 @@ export function MovementForm({ type }: { type: "in" | "out" }) {
     }
   }
 
-  const partyLabel = type === "in" ? "Supplier" : "Customer";
+  const partyLabel = type === "in" ? "Supplier / note" : "Customer";
 
   return (
     <form
       onSubmit={submit}
-      className="bg-card border border-border rounded-2xl p-4 space-y-3 shadow-sm"
+      className="bg-card border border-border rounded-2xl p-4 space-y-4 shadow-sm"
     >
       <h2 className="font-semibold text-card-foreground">
         {type === "in" ? "Record incoming stock" : "Record outgoing stock"}
       </h2>
 
-      {!creating && (
-        <>
-          <Field label="Heading">
-            <select
-              value={heading}
-              onChange={(e) => {
-                setHeading(e.target.value);
-                setProductId("");
-              }}
-              className="input"
-            >
-              <option value="">All headings</option>
-              {headings.map((h) => (
-                <option key={h} value={h}>
-                  {h}
-                </option>
-              ))}
-            </select>
-          </Field>
-
-          <Field label="Product">
-            <select
-              value={productId}
-              onChange={(e) => setProductId(e.target.value)}
-              className="input"
-              required
-            >
-              <option value="">Select a product…</option>
-              {visibleProducts.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                  {p.subheading ? ` · ${p.subheading}` : ""}
-                </option>
-              ))}
-            </select>
-          </Field>
-
-          <button
-            type="button"
-            onClick={() => setCreating(true)}
-            className="text-xs font-medium text-primary hover:underline"
-          >
-            + New product
-          </button>
-        </>
-      )}
-
-      {creating && (
-        <div className="rounded-xl border border-border p-3 space-y-3 bg-muted/30">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold text-muted-foreground">New product</p>
-            <button
-              type="button"
-              onClick={() => setCreating(false)}
-              className="text-xs text-muted-foreground hover:text-foreground"
-            >
-              Cancel
-            </button>
-          </div>
-          <Field label="Product name">
-            <input
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="e.g. Mango Juice 500ml"
-              className="input"
-            />
-          </Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Heading">
-              <input
-                value={newHeading}
-                onChange={(e) => setNewHeading(e.target.value)}
-                list="headings"
-                placeholder="e.g. Juices"
-                className="input"
-              />
-              <datalist id="headings">
-                {headings.map((h) => (
-                  <option key={h} value={h} />
-                ))}
-              </datalist>
-            </Field>
-            <Field label="Subheading">
-              <input
-                value={newSubheading}
-                onChange={(e) => setNewSubheading(e.target.value)}
-                list="subheadings"
-                placeholder="e.g. 500ml"
-                className="input"
-              />
-              <datalist id="subheadings">
-                {subheadingsOf(products).map((s) => (
-                  <option key={s} value={s} />
-                ))}
-              </datalist>
-            </Field>
-          </div>
-          <Field label="Unit">
-            <input
-              value={newUnit}
-              onChange={(e) => setNewUnit(e.target.value)}
-              placeholder="cases / bottles"
-              className="input"
-            />
-          </Field>
-        </div>
-      )}
-
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Quantity">
-          <input
-            value={quantity}
-            onChange={(e) => setQuantity(e.target.value)}
-            type="number"
-            min="0"
-            step="1"
-            inputMode="numeric"
+      {type === "out" && (
+        <Field label="Customer">
+          <select
+            value={partyId}
+            onChange={(e) => setPartyId(e.target.value)}
             className="input"
             required
-          />
+          >
+            <option value="">Select customer…</option>
+            {customers.map((customer) => (
+              <option key={customer.id} value={customer.id}>
+                {customer.name}
+              </option>
+            ))}
+          </select>
         </Field>
-        <Field label="Unit">
-          <input
-            value={creating ? newUnit : selected?.unit ?? ""}
-            readOnly
-            className="input bg-muted/50"
-            placeholder="—"
-          />
-        </Field>
+      )}
+
+      <div className="space-y-3">
+        <p className="text-xs font-semibold text-muted-foreground">Products</p>
+        {headings.length === 0 && (
+          <p className="text-sm text-muted-foreground">
+            No products yet — add them in the Items tab first.
+          </p>
+        )}
+        {headings.map((heading) => (
+          <div key={heading}>
+            <p className="mb-1 text-[11px] font-bold uppercase tracking-wide text-primary">
+              {heading}
+            </p>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {products
+                .filter((p) => (p.heading || "Uncategorized") === heading)
+                .map((product) => {
+                  const qty = quantityOf(product.id);
+                  return (
+                    <div
+                      key={product.id}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-primary/10 bg-primary/5 px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium">{product.name}</p>
+                        <p className="text-[11px] text-muted-foreground">
+                          Stock:{" "}
+                          {stockByProduct.get(product.id) ?? stockByProduct.get(product.name) ?? 0}{" "}
+                          {product.unit}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setQuantity(product.id, qty - 1)}
+                          disabled={qty <= 0}
+                          className="h-7 w-7 rounded-md border border-border text-sm disabled:opacity-40"
+                        >
+                          −
+                        </button>
+                        <span className="w-6 text-center text-sm font-medium">{qty}</span>
+                        <button
+                          type="button"
+                          onClick={() => setQuantity(product.id, qty + 1)}
+                          className="h-7 w-7 rounded-md border border-border text-sm"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
+        ))}
       </div>
 
-      <Field label={`${partyLabel} (optional)`}>
-        <input
-          value={party}
-          onChange={(e) => setParty(e.target.value)}
-          list="parties"
-          placeholder={type === "in" ? "Supplier name" : "Customer name"}
-          className="input"
-        />
+      <div className="rounded-xl border border-primary/15 bg-primary/5 p-3">
+        <p className="mb-2 text-xs font-semibold text-muted-foreground">Order summary</p>
+        {selectedItems.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No products selected yet.</p>
+        ) : (
+          <ul className="space-y-1 text-sm">
+            {selectedItems.map((item) => (
+              <li key={item.productId} className="flex justify-between gap-2">
+                <span className="truncate">
+                  {item.name} · {item.quantity} {item.unit}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setQuantity(item.productId, 0)}
+                  className="text-xs text-destructive hover:underline"
+                >
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="mt-2 flex justify-between border-t border-primary/20 pt-2 text-sm font-semibold">
+          <span>Total quantity</span>
+          <span>{totalQuantity}</span>
+        </div>
+      </div>
 
-        <datalist id="parties">
-          {knownParties.map((p) => (
-            <option key={p} value={p} />
-          ))}
-        </datalist>
-      </Field>
+      {type === "in" && (
+        <Field label={partyLabel}>
+          <input
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="Supplier name / invoice number"
+            className="input"
+          />
+        </Field>
+      )}
 
-      <Field label="Note (optional)">
-        <input
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          placeholder="Invoice #, remarks..."
-          className="input"
-        />
-      </Field>
+      {type === "out" && (
+        <Field label="Note (optional)">
+          <input
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="Invoice #, remarks..."
+            className="input"
+          />
+        </Field>
+      )}
 
       {error && <p className="text-xs text-destructive">{error}</p>}
 
       <button
         type="submit"
-        disabled={busy}
+        disabled={busy || selectedItems.length === 0}
         className="w-full h-11 rounded-lg bg-primary text-primary-foreground font-medium hover:opacity-90 transition disabled:opacity-60"
       >
-        {busy ? "Saving…" : saved ? "Saved ✓" : type === "in" ? "Add to stock" : "Remove from stock"}
+        {busy
+          ? "Saving…"
+          : saved
+            ? "Saved ✓"
+            : type === "in"
+              ? "Add to stock"
+              : "Remove from stock"}
       </button>
     </form>
   );
@@ -327,138 +298,94 @@ function MovementRow({
   onDelete,
 }: {
   m: StockMovement;
-  products: Product[];
+  products: ReturnType<typeof useProducts>;
   deleting: boolean;
   onDelete: () => void;
 }) {
   const [editing, setEditing] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [productId, setProductId] = useState(m.productId ?? "");
   const [quantity, setQuantity] = useState(String(m.quantity));
-  const [party, setParty] = useState(m.party ?? "");
+  const [party, setParty] = useState(m.party);
   const [note, setNote] = useState(m.note ?? "");
-  const [error, setError] = useState<string | null>(null);
 
   async function save() {
     const qty = Number(quantity);
-    if (!qty || qty <= 0) {
-      setError("Enter a valid quantity");
-      return;
-    }
-    setSaving(true);
-    setError(null);
-    try {
-      const p = products.find((x) => x.id === productId);
-      await updateMovement(m.id, {
-        quantity: qty,
-        party: party.trim(),
-        note: note.trim(),
-        ...(p ? { productId: p.id, product: p.name, unit: p.unit } : {}),
-      });
-      setEditing(false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  if (editing) {
-    return (
-      <li className="bg-card border border-border rounded-xl p-3 space-y-3">
-        <Field label="Product">
-          <select value={productId} onChange={(e) => setProductId(e.target.value)} className="input">
-            <option value="">{m.product} (unchanged)</option>
-            {products.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} · {p.heading}
-                {p.subheading ? ` · ${p.subheading}` : ""}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Quantity">
-            <input
-              value={quantity}
-              onChange={(e) => setQuantity(e.target.value)}
-              type="number"
-              min="0"
-              inputMode="numeric"
-              className="input"
-            />
-          </Field>
-          <Field label={m.type === "in" ? "Supplier (optional)" : "Customer (optional)"}>
-            <input value={party} onChange={(e) => setParty(e.target.value)} className="input" />
-          </Field>
-        </div>
-        <Field label="Note (optional)">
-          <input value={note} onChange={(e) => setNote(e.target.value)} className="input" />
-        </Field>
-        {error && <p className="text-xs text-destructive">{error}</p>}
-        <div className="flex gap-2">
-          <button
-            onClick={save}
-            disabled={saving}
-            className="flex-1 h-9 rounded-lg bg-primary text-primary-foreground text-sm font-medium disabled:opacity-60"
-          >
-            {saving ? "Saving…" : "Save"}
-          </button>
-          <button
-            onClick={() => setEditing(false)}
-            className="flex-1 h-9 rounded-lg border border-border text-sm"
-          >
-            Cancel
-          </button>
-        </div>
-      </li>
-    );
+    if (!qty || qty <= 0) return;
+    await updateMovement(m.id, { quantity: qty, party, note: note || undefined });
+    setEditing(false);
   }
 
   return (
-    <li className="bg-card border border-border rounded-xl p-3 flex items-start justify-between gap-3">
-      <div className="min-w-0">
-        <div className="flex items-center gap-2">
-          <span
-            className={`text-[10px] uppercase tracking-wide font-semibold px-1.5 py-0.5 rounded ${
-              m.type === "in" ? "bg-primary/10 text-primary" : "bg-destructive/10 text-destructive"
-            }`}
-          >
-            {m.type === "in" ? "IN" : "OUT"}
-          </span>
-          <p className="font-medium text-sm text-card-foreground truncate">{m.product}</p>
+    <li className="bg-card border border-border rounded-xl p-3 space-y-2">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <span
+              className={`text-[10px] uppercase font-semibold px-1.5 py-0.5 rounded ${
+                m.type === "in"
+                  ? "bg-primary/10 text-primary"
+                  : "bg-destructive/10 text-destructive"
+              }`}
+            >
+              {m.type === "in" ? "IN" : "OUT"}
+            </span>
+            <span className="font-medium text-sm truncate">{m.product}</span>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {m.quantity} {m.unit} · {m.party || "—"}
+          </p>
+          {m.note && <p className="text-xs text-muted-foreground">{m.note}</p>}
+          <p className="text-[11px] text-muted-foreground">
+            {new Date(m.date).toLocaleString()} {m.user ? `· ${m.user}` : ""}
+          </p>
         </div>
-        <p className="text-[11px] text-muted-foreground mt-0.5">{headingFor(m, products)}</p>
-        <p className="text-xs text-muted-foreground mt-1 truncate">
-          {m.party ? `${m.party} · ` : ""}
-          {new Date(m.date).toLocaleDateString()}
-          {m.user ? ` · by ${m.user}` : ""}
-          {m.note ? ` · ${m.note}` : ""}
-        </p>
-      </div>
-      <div className="text-right shrink-0 flex flex-col items-end gap-1">
-        <p className="font-semibold text-sm text-card-foreground">
-          {m.type === "in" ? "+" : "−"}
-          {m.quantity}
-        </p>
-        <p className="text-[11px] text-muted-foreground">{m.unit}</p>
-        <div className="flex gap-2">
+        <div className="flex gap-2 text-xs shrink-0">
           <button
-            onClick={() => setEditing(true)}
-            className="text-[10px] text-muted-foreground hover:text-primary"
+            type="button"
+            onClick={() => setEditing((v) => !v)}
+            className="text-primary hover:underline"
           >
-            Edit
+            Modify
           </button>
           <button
+            type="button"
             onClick={onDelete}
             disabled={deleting}
-            className="text-[10px] text-muted-foreground hover:text-destructive"
+            className="text-destructive hover:underline disabled:opacity-50"
           >
-            {deleting ? "…" : "Delete"}
+            Delete
           </button>
         </div>
       </div>
+
+      {editing && (
+        <div className="grid gap-2 sm:grid-cols-3">
+          <input
+            value={quantity}
+            onChange={(e) => setQuantity(e.target.value)}
+            type="number"
+            className="input"
+          />
+          <input
+            value={party}
+            onChange={(e) => setParty(e.target.value)}
+            className="input"
+            placeholder="Party"
+          />
+          <input
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            className="input"
+            placeholder="Note"
+          />
+          <button
+            type="button"
+            onClick={() => void save()}
+            className="sm:col-span-3 h-9 rounded-lg bg-primary text-sm font-medium text-primary-foreground"
+          >
+            Save changes
+          </button>
+        </div>
+      )}
     </li>
   );
 }
-
