@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   addMovement,
   computeInventory,
@@ -387,5 +388,286 @@ function MovementRow({
         </div>
       )}
     </li>
+  );
+}
+
+type OutgoingOrder = {
+  key: string;
+  customer: string;
+  date: string;
+  note: string;
+  movements: StockMovement[];
+  total: number;
+};
+
+export function OutgoingHistorySummary() {
+  const movements = useMovements();
+  const [selected, setSelected] = useState<OutgoingOrder | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [editingOrder, setEditingOrder] = useState(false);
+  const [editCustomer, setEditCustomer] = useState("");
+  const [editNote, setEditNote] = useState("");
+  const [editQuantities, setEditQuantities] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const orders = useMemo(() => {
+    const groups = new Map<string, OutgoingOrder>();
+    for (const m of movements.filter((item) => item.type === "out")) {
+      const date = new Date(m.date).toISOString().slice(0, 10);
+      const note = m.note ?? "";
+      const customer = m.party || "Unknown customer";
+      const key = `${customer}||${date}||${note}`;
+      if (!groups.has(key)) {
+        groups.set(key, { key, customer, date, note, movements: [], total: 0 });
+      }
+      const group = groups.get(key)!;
+      group.movements.push(m);
+      group.total += Number(m.quantity) || 0;
+    }
+    return [...groups.values()].sort(
+      (a, b) => b.date.localeCompare(a.date) || a.customer.localeCompare(b.customer),
+    );
+  }, [movements]);
+
+  async function removeMovement(id: string) {
+    if (!confirm("Delete this entry?")) return;
+    setDeletingId(id);
+    try {
+      await deleteMovement(id);
+      setSelected((prev) =>
+        prev ? { ...prev, movements: prev.movements.filter((m) => m.id !== id) } : prev,
+      );
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  async function saveOrder() {
+    if (!selected) return;
+    const customer = editCustomer.trim() || "Unknown customer";
+    setSaving(true);
+    setActionError(null);
+    try {
+      for (const m of selected.movements) {
+        const qty = Number(editQuantities[m.id]);
+        if (!qty || qty <= 0) throw new Error("Enter a valid quantity for every product");
+        await updateMovement(m.id, {
+          quantity: qty,
+          party: customer,
+          note: editNote.trim() || undefined,
+        });
+      }
+      setEditingOrder(false);
+      setSelected(null);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to modify order");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function deleteOrder() {
+    if (!selected) return;
+    if (!confirm(`Delete the entire order for ${selected.customer}?`)) return;
+    setSaving(true);
+    setActionError(null);
+    try {
+      for (const m of selected.movements) await deleteMovement(m.id);
+      setSelected(null);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to delete order");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (orders.length === 0) {
+    return (
+      <div className="text-center text-sm text-muted-foreground py-10 border border-dashed border-border rounded-2xl">
+        No outgoing stock recorded yet.
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <ul className="space-y-2">
+        {orders.map((order) => (
+          <li key={order.key} className="bg-card border border-border rounded-xl p-3 space-y-2">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelected(order);
+                    setEditCustomer(order.customer);
+                    setEditNote(order.note);
+                    setEditQuantities(
+                      Object.fromEntries(order.movements.map((m) => [m.id, String(m.quantity)])),
+                    );
+                    setEditingOrder(false);
+                    setActionError(null);
+                  }}
+                  className="text-left text-sm font-semibold text-primary hover:underline"
+                >
+                  {order.customer}
+                </button>
+                <p className="text-[11px] text-muted-foreground">
+                  {order.date} · {order.movements.length} product
+                  {order.movements.length === 1 ? "" : "s"}
+                  {order.note ? ` · ${order.note}` : ""}
+                </p>
+              </div>
+              <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+                {order.total} total
+              </span>
+            </div>
+            <ul className="space-y-0.5 text-xs">
+              {order.movements.map((m) => (
+                <li key={m.id} className="flex justify-between gap-2">
+                  <span className="truncate">{m.product}</span>
+                  <span className="shrink-0 text-muted-foreground">
+                    {m.quantity} {m.unit}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
+
+      <Dialog open={!!selected} onOpenChange={(open) => !open && setSelected(null)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{selected?.customer} — order details</DialogTitle>
+          </DialogHeader>
+          {selected && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-2 text-sm">
+                <div>
+                  <span className="text-muted-foreground">Date</span>
+                  <div className="font-medium">{selected.date}</div>
+                </div>
+                <div>
+                  <span className="text-muted-foreground">Total quantity</span>
+                  <div className="font-bold text-primary">{selected.total}</div>
+                </div>
+              </div>
+              {selected.note && !editingOrder && (
+                <div className="rounded-lg border border-border bg-muted/30 p-2 text-xs">
+                  Note: {selected.note}
+                </div>
+              )}
+              {editingOrder && (
+                <div className="grid gap-2 rounded-lg border border-border bg-muted/30 p-3">
+                  <label className="block">
+                    <span className="block text-xs font-medium text-muted-foreground mb-1">
+                      Customer
+                    </span>
+                    <input
+                      value={editCustomer}
+                      onChange={(e) => setEditCustomer(e.target.value)}
+                      className="input"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="block text-xs font-medium text-muted-foreground mb-1">
+                      Note
+                    </span>
+                    <input
+                      value={editNote}
+                      onChange={(e) => setEditNote(e.target.value)}
+                      className="input"
+                    />
+                  </label>
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditCustomer(selected.customer);
+                    setEditNote(selected.note);
+                    setEditQuantities(
+                      Object.fromEntries(selected.movements.map((m) => [m.id, String(m.quantity)])),
+                    );
+                    setEditingOrder((value) => !value);
+                    setActionError(null);
+                  }}
+                  className="rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground"
+                >
+                  {editingOrder ? "Cancel modify" : "Modify order"}
+                </button>
+                {editingOrder && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void saveOrder()}
+                    className="rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-60"
+                  >
+                    {saving ? "Saving…" : "Save changes"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void deleteOrder()}
+                  className="rounded-lg border border-destructive/30 px-3 py-1.5 text-xs font-medium text-destructive hover:bg-destructive/10 disabled:opacity-60"
+                >
+                  Delete order
+                </button>
+              </div>
+              {actionError && <p className="text-xs text-destructive">{actionError}</p>}
+              <table className="w-full text-sm">
+                <thead className="text-xs text-muted-foreground">
+                  <tr>
+                    <th className="py-1 text-left">Product</th>
+                    <th className="py-1 text-right">Qty</th>
+                    <th className="py-1 text-left">Unit</th>
+                    <th className="py-1 text-left">By</th>
+                    <th className="py-1" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {selected.movements.map((m) => (
+                    <tr key={m.id} className="border-t border-border">
+                      <td className="py-1.5">{m.product}</td>
+                      <td className="py-1.5 text-right font-medium">
+                        {editingOrder ? (
+                          <input
+                            type="number"
+                            min="1"
+                            value={editQuantities[m.id] ?? String(m.quantity)}
+                            onChange={(e) =>
+                              setEditQuantities((prev) => ({ ...prev, [m.id]: e.target.value }))
+                            }
+                            className="input h-8 w-20 text-right"
+                          />
+                        ) : (
+                          m.quantity
+                        )}
+                      </td>
+                      <td className="py-1.5 text-muted-foreground">{m.unit}</td>
+                      <td className="py-1.5 text-xs text-muted-foreground">{m.user ?? "—"}</td>
+                      <td className="py-1.5 text-right">
+                        <button
+                          type="button"
+                          disabled={deletingId === m.id}
+                          onClick={() => void removeMovement(m.id)}
+                          className="text-xs text-destructive hover:underline disabled:opacity-50"
+                        >
+                          Delete
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
